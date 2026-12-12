@@ -31,6 +31,18 @@ a{color:var(--gold)}
 header.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 0;border-bottom:1px solid var(--line);margin-bottom:22px;position:sticky;top:0;background:rgba(11,11,13,.92);backdrop-filter:blur(10px);z-index:20}
 header.top{flex-wrap:wrap}
 @media(max-width:520px){.brand b{font-size:19px;letter-spacing:.12em}.brand small{font-size:9px;letter-spacing:.2em}.gem{width:32px;height:32px}header.top .row{flex-wrap:nowrap}}
+/* Encabezado destacado */
+.brand b{font-size:30px;letter-spacing:.2em;text-shadow:0 2px 18px rgba(201,169,97,.25)}
+.brand b span{background:linear-gradient(180deg,#f3e3b3,#c9a961 60%,#a8873f);-webkit-background-clip:text;background-clip:text;color:transparent}
+.brand small{color:var(--gold2);opacity:.85;font-size:11px;margin-top:2px}
+.gem{width:44px;height:44px;filter:drop-shadow(0 0 10px rgba(201,169,97,.45))}
+header.top{padding:16px;margin:0 -16px 24px;border-bottom:1px solid rgba(201,169,97,.55);background:linear-gradient(180deg,rgba(201,169,97,.10),rgba(11,11,13,.94) 70%);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+header.top::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:1px;background:linear-gradient(90deg,transparent,var(--gold2),transparent)}
+.login .brand{flex-direction:column;gap:14px;margin-bottom:30px}
+.login .brand b{font-size:40px;letter-spacing:.22em}
+.login .brand small{font-size:12px;letter-spacing:.42em}
+.login .gem{width:72px;height:72px;filter:drop-shadow(0 0 22px rgba(201,169,97,.55))}
+@media(max-width:520px){.brand b{font-size:21px;letter-spacing:.13em}.brand small{font-size:9.5px;letter-spacing:.22em}.gem{width:36px;height:36px}header.top{padding:12px 16px;margin:0 -16px 20px}.login .brand b{font-size:30px}.login .gem{width:60px;height:60px}}
 /* Tarjetas */
 .card{background:linear-gradient(180deg,var(--card),var(--bg2));border:1px solid var(--line);border-radius:var(--r);padding:18px}
 .card h3{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);font-weight:600;margin-bottom:12px}
@@ -253,20 +265,13 @@ async function cargar(silencioso) {
   try { D = await api('adminPanel', T); pintar(); } catch (e) { if (T) $('#app').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
 }
 
-function redondearCuota(total, n) {
-  // Cuota al valor más cercano (1.000 → 500 → 100 → 50); la última cuota completa el saldo exacto
-  for (const r of [1000, 500, 100, 50]) {
-    const cuota = Math.round(total / n / r) * r, ultima = total - cuota * (n - 1);
-    if (cuota > 0 && ultima > 0 && ultima <= cuota * 2) return { cuota, ultima };
-  }
-  const cuota = Math.ceil(total / n); return { cuota, ultima: total - cuota * (n - 1) };
-}
 function calc(capital, meses, frec, tasa) {
   const C = D.config; tasa = tasa === '' || tasa == null ? C.tasa : +tasa;
   const n = Math.max(1, Math.round(meses * (C.porMes[frec] || 1)));
   const interes = Math.round(capital * tasa / 100 * meses), total = capital + interes;
-  const { cuota, ultima } = redondearCuota(total, n);
-  return { n, interes, total, cuota, ultima, mensual: Math.round(total / meses) };
+  let cuota = Math.round(total / n / C.redondeo) * C.redondeo, ultima = total - cuota * (n - 1);
+  if (cuota <= 0 || ultima <= 0 || ultima > cuota * 1.5) cuota = Math.ceil(total / n);
+  return { n, interes, total, cuota, mensual: Math.round(total / meses) };
 }
 
 function pintar() {
@@ -351,7 +356,7 @@ function bindParams() {
   const f = () => {
     const cap = +$('#p_cap').value.replace(/\D/g, ''), mes = +$('#p_mes').value || 1;
     const c = calc(cap, mes, $('#p_fre').value, $('#p_tas').value);
-    $('#p_sim').innerHTML = `<div>Cuota<b>${money(c.cuota)}</b>${c.ultima !== c.cuota ? `<span>última ${money(c.ultima)}</span>` : ''}</div><div>Nº cuotas<b>${c.n}</b></div><div>Interés<b>${money(c.interes)}</b></div><div>Total<b>${money(c.total)}</b></div>`;
+    $('#p_sim').innerHTML = `<div>Cuota<b>${money(c.cuota)}</b></div><div>Nº cuotas<b>${c.n}</b></div><div>Interés<b>${money(c.interes)}</b></div><div>Total<b>${money(c.total)}</b></div>`;
   };
   ['p_cap', 'p_mes', 'p_fre', 'p_tas'].forEach(id => $('#' + id).addEventListener('input', f));
   $('#p_cap').addEventListener('input', e => { const n = e.target.value.replace(/\D/g, ''); e.target.value = n ? Number(n).toLocaleString('es-CO') : ''; });
@@ -403,7 +408,7 @@ function preaprobar(id) {
     <p class="small mut mt">El cliente verá la preaprobación en <b>Mi crédito</b> y deberá subir su cédula, la selfie y la cuenta de desembolso. Luego podrás verificar y desembolsar.</p>
     <button class="btn full mt" id="pa_b">Preaprobar</button>`);
   const f = () => { const c = calc(+$('#pa_c').value.replace(/\D/g, ''), +$('#pa_m').value || 1, $('#pa_f').value);
-    $('#pa_sim').innerHTML = `<div>Cuota<b>${money(c.cuota)}</b>${c.ultima !== c.cuota ? `<span>última ${money(c.ultima)}</span>` : ''}</div><div>Nº cuotas<b>${c.n}</b></div><div>Interés<b>${money(c.interes)}</b></div><div>Total<b>${money(c.total)}</b></div>`; };
+    $('#pa_sim').innerHTML = `<div>Cuota<b>${money(c.cuota)}</b></div><div>Nº cuotas<b>${c.n}</b></div><div>Interés<b>${money(c.interes)}</b></div><div>Total<b>${money(c.total)}</b></div>`; };
   ['pa_c', 'pa_m', 'pa_f'].forEach(i => $('#' + i).addEventListener('input', f));
   $('#pa_c').addEventListener('input', e => { const n = e.target.value.replace(/\D/g, ''); e.target.value = n ? Number(n).toLocaleString('es-CO') : ''; });
   f();
@@ -511,6 +516,11 @@ async function detalle(id) {
   <div class="grid g4 mt">${kpi('Saldo', money(c.saldo), 'de ' + money(c.total), 'gold')}${kpi('Exigible', money(c.exigible), c.cuotasVencidas + ' cuota(s) vencidas')}${kpi('Pagado', money(c.pagado), c.avance + '%')}${kpi('Cuota', money(c.valorCuota), c.frecuencia + ' · ' + c.numCuotas + ' cuotas')}</div>
   <div class="small mut mt">📞 ${esc(c.contacto.telefono)}${c.contacto.email ? ' · ✉️ ' + esc(c.contacto.email) : ''}${c.contacto.cuenta ? ' · 🏧 ' + esc(c.contacto.cuenta) : ''} · 📍 ${esc(c.contacto.direccion)} ${esc(c.contacto.barrio)} · ${esc(c.contacto.ocupacion)} · Ref: ${esc(c.contacto.referencia)} ${esc(c.contacto.telReferencia)}</div>
   <div class="small mut">Capital ${money(c.capital)} · Interés ${money(c.interes)} (${c.tasa}% × ${c.meses} meses)${c.notas ? ' · ' + esc(c.notas) : ''}</div>
+  ${c.estado !== 'Anulado' ? `<div class="card mt" style="padding:14px"><h3>Desembolso y condiciones</h3>
+    <div class="small">${c.comprobante ? `🧾 <a href="${c.comprobante}" target="_blank">Ver captura de la transferencia</a>` : '<span class="mut">Aún no has subido la captura de la transferencia.</span>'}</div>
+    <div class="row mt"><label class="btn dark sm" style="margin:0;cursor:pointer">📎 ${c.comprobante ? 'Cambiar captura' : 'Subir captura de la transferencia'}<input type="file" accept="image/*" id="cd_f" hidden></label>
+    <a class="btn sm" target="_blank" href="${wa(c.contacto.telefono, c.mensajeCondiciones)}">💬 Enviar condiciones por WhatsApp</a></div>
+    <p class="small mut" style="margin-top:8px">Sube primero la captura: el mensaje de WhatsApp incluye el enlace para que el cliente la vea.</p></div>` : ''}
   ${c.estado === 'Activo' ? `<div class="card mt" style="padding:14px"><h3>Registrar pago</h3><div class="grid g3 st">
     <div><label>Valor</label><input id="pg_v" inputmode="numeric" value="${Number(Math.min(sug, c.saldo)).toLocaleString('es-CO')}"></div>
     <div><label>Medio</label><select id="pg_m"><option>Efectivo</option><option>Nequi</option><option>Daviplata</option><option>Transferencia</option></select></div>
@@ -528,6 +538,12 @@ async function detalle(id) {
       toast(r.pagado ? '¡Crédito pagado por completo!' : 'Pago registrado. Saldo ' + money(r.saldo)); await cargar(true); detalle(c.id);
     });
   }
+  if ($('#cd_f')) $('#cd_f').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    toast('Subiendo captura…');
+    try { const img = await comprimirImagen(f); await api('adminComprobanteDesembolso', T, c.id, img); toast('Captura guardada'); detalle(c.id); }
+    catch (x) { toast(x.message, true); }
+  };
   $('#cb_s').onchange = async e => { try { await api('adminAsignarCobrador', T, c.id, e.target.value); toast('Cobrador asignado'); cargar(true); } catch (x) { toast(x.message, true); } };
   if ($('#an_b')) $('#an_b').onclick = e => { if (confirm('¿Anular el crédito ' + c.id + '? El capital vuelve a caja.')) conBoton(e.currentTarget, async () => { await api('adminAnular', T, c.id); cerrarModal(); toast('Crédito anulado'); cargar(true); }); };
 }
