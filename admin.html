@@ -356,7 +356,8 @@ function formParams(pre) {
     <div><label>Tasa mensual %</label><input id="p_tas" type="number" step="0.1" value="${D.config.tasa}"></div>
     <div><label>Fecha desembolso</label><input id="p_des" type="date" value="${D.hoy}"></div>
     <div><label>Primera cuota (opcional)</label><input id="p_pri" type="date"></div>
-    <div style="grid-column:1/-1"><label>Cobrador</label><select id="p_cob">${cobs}</select></div>
+    <div><label>Cobra domingos</label><select id="p_dom"><option value="SI" ${D.config.cobrarDomingos ? 'selected' : ''}>Sí</option><option value="NO" ${D.config.cobrarDomingos ? '' : 'selected'}>No, salta domingos</option></select></div>
+    <div style="grid-column:2/-1"><label>Cobrador</label><select id="p_cob">${cobs}</select></div>
   </div><div class="sim" id="p_sim"></div>`;
 }
 function bindParams() {
@@ -371,7 +372,7 @@ function bindParams() {
 }
 function leerParams() {
   return { capital: $('#p_cap').value.replace(/\D/g, ''), meses: $('#p_mes').value, frecuencia: $('#p_fre').value, tasa: $('#p_tas').value,
-    fechaDesembolso: $('#p_des').value, primeraCuota: $('#p_pri').value, cobradorId: $('#p_cob').value };
+    fechaDesembolso: $('#p_des').value, primeraCuota: $('#p_pri').value, cobradorId: $('#p_cob').value, cobrarDomingos: $('#p_dom') ? $('#p_dom').value : '' };
 }
 
 function aprobar(id) {
@@ -606,7 +607,7 @@ async function detalle(id) {
     <div><label>Observación</label><input id="pg_o"></div></div>
     <div class="row mt"><button class="btn" id="pg_b">Registrar pago</button><button class="btn dark sm" onclick="$('#pg_v').value='${Number(c.saldo).toLocaleString('es-CO')}'">Saldo total</button>
     <a class="btn dark sm" target="_blank" href="${wa(c.contacto.telefono, msj)}">Recordatorio WhatsApp</a><button class="btn ghost sm" onclick="refinanciar('${c.id}')">Refinanciar</button></div></div>` : ''}
-  <div class="row mt"><label style="margin:0">Cobrador</label><select id="cb_s" style="max-width:240px">${cobs}</select>${c.estado === 'Activo' && !c.pagado ? `<button class="btn dark sm" onclick="ajustarCredito('${c.id}')">Ajustar condiciones</button>` : ''}${c.estado === 'Activo' && !c.pagado ? `<button class="btn bad sm" id="an_b">${c.creditoOrigen ? 'Anular refinanciación' : 'Anular crédito'}</button>` : ''}</div>
+  <div class="row mt"><label style="margin:0">Cobrador</label><select id="cb_s" style="max-width:240px">${cobs}</select>${c.estado === 'Activo' ? `<button class="btn sm" onclick="renovar('${c.id}')">🔄 Renovar</button>` : ''}${c.estado === 'Activo' && !c.pagado ? `<button class="btn dark sm" onclick="ajustarCredito('${c.id}')">Ajustar condiciones</button>` : ''}${c.estado === 'Activo' && !c.pagado ? `<button class="btn bad sm" id="an_b">${c.creditoOrigen ? 'Anular refinanciación' : 'Anular crédito'}</button>` : ''}</div>
   <h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">PLAN DE CUOTAS</h3>${tablaCuotas(c.cuotas, D.hoy)}
   ${c.pagos.length ? `<h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">PAGOS</h3>` + c.pagos.map(p => `<div class="row between small" style="padding:7px 0;border-bottom:1px solid var(--line)"><span>${p.fecha} · ${esc(p.medio)} · ${esc(p.registro)}</span><span>${money(p.valor)} <span class="chip ${p.estado === 'Aplicado' ? 'c-ok' : p.estado === 'Rechazado' ? 'c-bad' : 'c-warn'}">${p.estado}</span></span></div>`).join('') : ''}
   ${c.gestiones.length ? `<h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">GESTIONES DE COBRO</h3>` + c.gestiones.map(g => `<div class="small" style="padding:7px 0;border-bottom:1px solid var(--line)"><b>${esc(g.resultado)}</b> · ${g.fecha}${g.compromiso ? ' · compromiso ' + g.compromiso : ''}<div class="mut">${esc(g.nota)}</div></div>`).join('') : ''}`);
@@ -627,6 +628,33 @@ async function detalle(id) {
   if ($('#an_b')) $('#an_b').onclick = e => { if (confirm(c.creditoOrigen ? '¿Anular la refinanciación ' + c.id + '? El crédito ' + c.creditoOrigen + ' vuelve a quedar activo como estaba.' : '¿Anular el crédito ' + c.id + '? El capital vuelve a caja.')) conBoton(e.currentTarget, async () => { const r = await api('adminAnular', T, c.id); cerrarModal(); toast(c.creditoOrigen ? 'Refinanciación anulada. ' + r + ' vuelve a estar activo' : 'Crédito anulado'); await cargar(true); if (c.creditoOrigen) detalle(r); }); };
 }
 
+async function renovar(id) {
+  modal(LOADING);
+  let c;
+  try { c = await api('adminDetalle', T, id); } catch (e) { cerrarModal(); return toast(e.message, true); }
+  const b = c.renov;
+  modal(`<h2>Renovar crédito</h2><p class="mut small">${esc(c.cliente)} · ${c.id}. El cliente paga los intereses que faltan, sigue debiendo el capital y recibe un préstamo mayor.</p>
+    <div class="grid g3 mt">${kpi('Paga hoy de intereses', money(b.interesFaltante), 'se registra como pago', 'gold')}${kpi('Capital que sigue debiendo', money(b.capitalPendiente), 'pasa al nuevo crédito')}${kpi('Le entregas', '<span id="rn_ent">—</span>', 'nuevo capital − lo que debe')}</div>
+    <label class="mt">Medio del pago de intereses</label><select id="rn_med"><option>Efectivo</option><option>Llave</option><option>Nequi</option><option>Transferencia</option></select>
+    <h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">NUEVO CRÉDITO</h3>
+    ${formParams({ capital: Math.max(c.capital, b.capitalPendiente), meses: c.meses, frecuencia: c.frecuencia })}
+    <button class="btn full mt" id="rn_btn">Cobrar intereses y renovar</button>`);
+  $('#p_tas').value = c.tasa; if (c.domingos) $('#p_dom').value = c.domingos; if (c.cobradorId) $('#p_cob').value = c.cobradorId;
+  bindParams();
+  const ent = () => { const n = +$('#p_cap').value.replace(/\D/g, '') - b.capitalPendiente; $('#rn_ent').innerHTML = n >= 0 ? money(n) : '<span style="color:var(--bad)">menor a lo que debe</span>'; };
+  $('#p_cap').addEventListener('input', ent); ent();
+  $('#rn_btn').onclick = e => {
+    const p = leerParams();
+    if (+p.capital < b.capitalPendiente) return toast('El nuevo capital debe ser al menos ' + money(b.capitalPendiente), true);
+    if (!confirm('¿Cobrar ' + money(b.interesFaltante) + ' de intereses, cerrar ' + c.id + ' y crear el nuevo crédito por ' + money(+p.capital) + ' (entregas ' + money(+p.capital - b.capitalPendiente) + ')?')) return;
+    conBoton(e.currentTarget, async () => {
+      p.medio = $('#rn_med').value;
+      const nid = await api('adminRenovar', T, c.id, p);
+      cerrarModal(); toast('Renovado: nuevo crédito ' + nid); await cargar(true); detalle(nid);
+    });
+  };
+}
+
 async function ajustarCredito(id) {
   modal(LOADING);
   let c;
@@ -635,7 +663,7 @@ async function ajustarCredito(id) {
     ${formParams({ capital: c.capital, meses: c.meses, frecuencia: c.frecuencia })}
     <p class="small mut">Si cambias el capital, la diferencia se registra en caja.</p>
     <button class="btn full mt" id="aj_btn">Guardar nuevas condiciones</button>`);
-  $('#p_tas').value = c.tasa; $('#p_des').value = c.desembolso;
+  $('#p_tas').value = c.tasa; $('#p_des').value = c.desembolso; if (c.domingos) $('#p_dom').value = c.domingos;
   if ($('#p_cob')) $('#p_cob').closest('div').style.display = 'none';
   bindParams();
   $('#aj_btn').onclick = e => conBoton(e.currentTarget, async () => {
