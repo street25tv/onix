@@ -276,12 +276,12 @@ function calc(capital, meses, frec, tasa) {
 
 function pintar() {
   const k = D.kpi;
-  const tabs = [['tablero', 'Tablero'], ['solicitudes', 'Solicitudes', k.solicitudes], ['creditos', 'Créditos'], ['pagos', 'Pagos', k.porVerificar], ['cobradores', 'Cobradores'], ['caja', 'Caja']];
+  const tabs = [['tablero', 'Tablero'], ['solicitudes', 'Solicitudes', k.solicitudes], ['clientes', 'Clientes'], ['creditos', 'Créditos'], ['pagos', 'Pagos', k.porVerificar], ['cobradores', 'Cobradores'], ['caja', 'Caja']];
   $('#app').innerHTML = `<header class="top">${brandHTML(D.config.nombre, 'Panel de crédito')}
     <div class="row"><button class="btn sm" onclick="nuevoCredito()">+ Nuevo crédito</button><button class="btn dark sm" onclick="cargar()" title="Actualizar">↻</button><button class="btn dark sm" onclick="salir()">Salir</button></div></header>
     <div class="tabs">${tabs.map(t => `<button class="${TAB === t[0] ? 'on' : ''}" onclick="irTab('${t[0]}')">${t[1]}${t[2] ? `<span class="cnt">${t[2]}</span>` : ''}</button>`).join('')}</div>
     <div id="body"></div>`;
-  ({ tablero, solicitudes, creditos, pagos, cobradores, caja })[TAB]();
+  ({ tablero, solicitudes, clientes, creditos, pagos, cobradores, caja })[TAB]();
 }
 function irTab(t) { TAB = t; store('onix_tab', t); pintar(); }
 async function salir() { try { await api('logout', T); } catch (e) {} store('onix_admin', null); T = null; pintarLogin(); }
@@ -443,6 +443,78 @@ function nuevoCredito() {
     const id = await api('adminCrearCredito', T, d);
     cerrarModal(); toast('Crédito ' + id + ' creado'); await cargar(true); detalle(id);
   });
+}
+
+/* ---------------- CLIENTES ---------------- */
+let BUSCA_CLI = '';
+function clientes() {
+  $('#body').innerHTML = `<div class="row between mb"><input id="bc" placeholder="Buscar nombre, cédula o celular" style="max-width:320px" value="${esc(BUSCA_CLI)}">
+    <button class="btn sm" onclick="editarCliente()">+ Nuevo cliente</button></div><div id="cl_list"></div>`;
+  $('#bc').oninput = e => { BUSCA_CLI = e.target.value; listaClientes(); };
+  listaClientes();
+}
+function listaClientes() {
+  const q = BUSCA_CLI.toLowerCase().trim(), qd = q.replace(/\D/g, '');
+  const L = D.clientes.filter(c => !q || String(c.nombre).toLowerCase().includes(q) || (qd && (c.documento.includes(qd) || c.telefono.includes(qd))));
+  $('#cl_list').innerHTML = L.length ? `<div class="small mut mb">${L.length} cliente(s)</div><div class="list">` + L.map(c => `
+    <div class="item ${c.mora ? 'alert' : c.activos ? 'due' : c.pagados ? 'okk' : ''} row between" style="gap:12px;flex-wrap:wrap">
+      <div style="min-width:200px;flex:1"><b>${esc(c.nombre)}</b> <span class="small mut">CC ${esc(c.documento)} · 📞 ${esc(c.telefono)}${c.barrio ? ' · ' + esc(c.barrio) : ''}</span>
+        <div class="small mt" style="margin-top:6px">${chipCliente(c)}</div></div>
+      <div class="row"><button class="btn sm" onclick="creditoCliente('${c.id}')">💵 Hacer crédito</button><button class="btn dark sm" onclick="editarCliente('${c.id}')">Editar</button></div>
+    </div>`).join('') + '</div>' : `<div class="card empty">${D.clientes.length ? 'Sin resultados' : 'Aún no hay clientes. Crea el primero con “+ Nuevo cliente”.'}</div>`;
+}
+function chipCliente(c) {
+  const t = [];
+  if (c.mora) t.push('<span class="chip c-bad">En mora</span>');
+  if (c.activos) t.push(`<span class="chip c-warn">Crédito activo · saldo ${money(c.saldo)}</span>`);
+  if (c.pagados) t.push(`<span class="chip c-ok">${c.pagados} pagado(s)</span>`);
+  if (!c.creditos) t.push('<span class="chip c-gold">Sin créditos</span>');
+  if (c.ultimo) t.push(`<span class="mut">Último: ${money(c.ultimo.capital)} · ${c.ultimo.meses} m · ${esc(c.ultimo.frecuencia)}</span>`);
+  return t.join(' ');
+}
+function creditoCliente(id) {
+  const c = D.clientes.find(x => x.id === id);
+  const u = c.ultimo || {};
+  modal(`<h2>Crédito para ${esc(c.nombre)}</h2>
+    <div class="card" style="padding:12px;margin-top:10px"><div class="small">CC <b>${esc(c.documento)}</b> · 📞 ${esc(c.telefono)}${c.direccion ? ' · 📍 ' + esc(c.direccion) + ' ' + esc(c.barrio) : ''}</div>
+      ${c.numeroCuenta ? `<div class="small mt" style="margin-top:6px">🏦 Desembolsar a: <b>${esc(c.banco)} ${esc(c.tipoCuenta)} Nº ${esc(c.numeroCuenta)}</b></div>` : ''}
+      <div class="small" style="margin-top:6px">${chipCliente(c)}</div></div>
+    ${c.activos ? `<p class="small" style="color:var(--warn);margin-top:10px">⚠️ Este cliente ya tiene ${c.activos} crédito(s) activo(s) con saldo ${money(c.saldo)}.</p>` : ''}
+    ${formParams({ capital: u.capital || 200000, meses: u.meses || 1, frecuencia: u.frecuencia || 'Semanal' })}
+    <label>Notas</label><input id="cc_not">
+    <button class="btn full mt" id="cc_btn">Crear y desembolsar</button>`);
+  bindParams();
+  if (c.cobradorId && $('#p_cob')) $('#p_cob').value = c.cobradorId;
+  $('#cc_btn').onclick = e => {
+    if (c.mora && !confirm(c.nombre + ' está en mora. ¿Crear el crédito de todas formas?')) return;
+    conBoton(e.currentTarget, async () => {
+      const d = Object.assign({ documento: c.documento, nombre: c.nombre, telefono: c.telefono, direccion: c.direccion, barrio: c.barrio, ocupacion: c.ocupacion,
+        ingresos: c.ingresos, referencia: c.referencia, telReferencia: c.telReferencia, email: c.email, banco: c.banco, tipoCuenta: c.tipoCuenta,
+        numeroCuenta: c.numeroCuenta, notas: $('#cc_not').value }, leerParams());
+      const nid = await api('adminCrearCredito', T, d);
+      cerrarModal(); toast('Crédito ' + nid + ' creado'); await cargar(true); detalle(nid);
+    });
+  };
+}
+function editarCliente(id) {
+  const c = id ? D.clientes.find(x => x.id === id) : {};
+  const f = (k, l, extra) => `<div><label>${l}</label><input id="ec_${k}" value="${esc(c[k] == null ? '' : c[k])}" ${extra || ''}></div>`;
+  modal(`<h2>${id ? 'Editar cliente' : 'Nuevo cliente'}</h2>
+    <div class="grid g3 st">${f('documento', 'Cédula *', 'inputmode="numeric"')}${f('nombre', 'Nombre *')}${f('telefono', 'Celular *', 'inputmode="tel"')}
+      ${f('direccion', 'Dirección')}${f('barrio', 'Barrio')}${f('ocupacion', 'Ocupación')}
+      ${f('referencia', 'Referencia')}${f('telReferencia', 'Cel. referencia', 'inputmode="tel"')}${f('email', 'Email', 'type="email"')}
+      ${f('banco', 'Banco / billetera')}${f('tipoCuenta', 'Tipo de cuenta')}${f('numeroCuenta', 'Nº de cuenta', 'inputmode="numeric"')}</div>
+    <label>Notas</label><input id="ec_notas" value="${esc(c.notas || '')}">
+    <div class="row mt"><button class="btn" id="ec_btn">Guardar</button>${id ? '' : '<button class="btn dark" id="ec_btn2">Guardar y hacer crédito</button>'}</div>`);
+  const guardar = async credito => {
+    const d = { id: id || '' };
+    ['documento', 'nombre', 'telefono', 'direccion', 'barrio', 'ocupacion', 'referencia', 'telReferencia', 'email', 'banco', 'tipoCuenta', 'numeroCuenta', 'notas'].forEach(k => d[k] = $('#ec_' + k).value.trim());
+    const nid = await api('adminGuardarCliente', T, d);
+    cerrarModal(); toast('Cliente guardado'); await cargar(true);
+    if (credito) creditoCliente(nid);
+  };
+  $('#ec_btn').onclick = e => conBoton(e.currentTarget, () => guardar(false));
+  if ($('#ec_btn2')) $('#ec_btn2').onclick = e => conBoton(e.currentTarget, () => guardar(true));
 }
 
 /* ---------------- REFINANCIACIÓN ---------------- */
