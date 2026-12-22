@@ -278,13 +278,15 @@ function pintar() {
     <div class="right small mut">Visitados<br><b style="color:var(--txt);font-size:18px">${r.visitados}/${r.porCobrar}</b></div></div>
   <div class="res3 mb">
     <div class="card kpi"><div class="l">Por cobrar</div><div class="v">${money(r.exigible)}</div></div>
-    <div class="card kpi gold"><div class="l">Recaudado hoy</div><div class="v">${money(r.recaudadoHoy)}</div><div class="s">${r.pagosHoy} pagos</div></div>
+    <div class="card kpi gold"><div class="l">Recaudado hoy</div><div class="v">${money(r.recaudadoHoy)}</div><div class="s">${r.pagosHoy} pagos${R.ganancia && R.ganancia.comision ? ' · ganas ' + money(R.ganancia.hoy) : ''}</div></div>
     <div class="card kpi"><div class="l">Por entregar</div><div class="v">${money(r.porEntregar)}</div></div>
   </div>
   <div class="tabs"><button class="${VISTA === 'hoy' ? 'on' : ''}" onclick="VISTA='hoy';pintar()">Cobrar hoy</button><button class="${VISTA === 'todos' ? 'on' : ''}" onclick="VISTA='todos';pintar()">Todos mis clientes (${R.creditos.length})</button><button class="${VISTA === 'recaudo' ? 'on' : ''}" onclick="VISTA='recaudo';pintar()">Mi recaudo</button></div>
   <div id="lst"></div>`;
   if (VISTA === 'recaudo') {
-    $('#lst').innerHTML = R.pagosHoy.length ? '<div class="list">' + R.pagosHoy.map(p => `<div class="item row between"><div><b>${esc(p.cliente)}</b><div class="small mut">${p.fecha.slice(11)} · ${esc(p.medio)} · ${p.creditoId}</div></div><b>${money(p.valor)}</b></div>`).join('') + '</div>' : '<div class="card empty">Aún no registras pagos hoy</div>';
+    const g = R.ganancia || {};
+    $('#lst').innerHTML = `<div class="card mb" style="padding:14px"><div class="row between"><div><div class="small mut">Tu ganancia este mes (${g.comision || 0}% de lo que recaudas)</div><div class="serif" style="font-size:28px;font-weight:700;color:var(--gold2)">${money(g.mes || 0)}</div></div>
+      <div class="right small mut">Recaudado en el mes<br><b style="color:var(--txt);font-size:16px">${money(g.recaudoMes || 0)}</b><br>Hoy ganas <b style="color:var(--txt)">${money(g.hoy || 0)}</b></div></div></div>` + R.pagosHoy.length ? '<div class="list">' + R.pagosHoy.map(p => `<div class="item row between"><div><b>${esc(p.cliente)}</b><div class="small mut">${p.fecha.slice(11)} · ${esc(p.medio)} · ${p.creditoId}</div></div><b>${money(p.valor)}</b></div>`).join('') + '</div>' : '<div class="card empty">Aún no registras pagos hoy</div>';
     return;
   }
   $('#lst').innerHTML = lista.length ? '<div class="list">' + lista.map(item).join('') + '</div>' : '<div class="card empty">No tienes cobros pendientes hoy 👌</div>';
@@ -310,16 +312,20 @@ function cobrar(id) {
     <div class="row mt"><button class="btn dark sm" onclick="$('#v').value='${Number(Math.min(c.valorCuota, c.saldo)).toLocaleString('es-CO')}'">1 cuota</button>
       ${c.exigible > 0 ? `<button class="btn dark sm" onclick="$('#v').value='${Number(c.exigible).toLocaleString('es-CO')}'">Ponerse al día</button>` : ''}
       <button class="btn dark sm" onclick="$('#v').value='${Number(c.saldo).toLocaleString('es-CO')}'">Saldo total</button></div>
-    <label>Medio</label><select id="m"><option>Efectivo</option><option>Nequi</option><option>Daviplata</option><option>Transferencia</option></select>
+    <label>Medio</label><select id="m"><option>Efectivo</option><option>Llave</option><option>Nequi</option><option>Daviplata</option><option>Transferencia</option></select>
     <label>Observación</label><input id="o">
+    <label>📎 Soporte del pago (opcional)</label><input type="file" accept="image/*" capture="environment" id="sf">
     <button class="btn full mt" id="b">Confirmar pago</button>`);
   $('#v').oninput = e => { const n = e.target.value.replace(/\D/g, ''); e.target.value = n ? Number(n).toLocaleString('es-CO') : ''; };
   $('#b').onclick = e => conBoton(e.currentTarget, async () => {
     const valor = +$('#v').value.replace(/\D/g, '');
-    const r = await api('cobradorPago', T, { creditoId: id, valor, medio: $('#m').value, obs: $('#o').value });
-    const recibo = `*${MARCA}* · Recibo de pago\nCliente: ${c.cliente}\nCrédito: ${c.id}\nValor recibido: ${money(valor)}\nNuevo saldo: ${money(r.saldo)}\nFecha: ${new Date().toLocaleString('es-CO')}\nCobrador: ${R.nombre}\n¡Gracias por tu pago!`;
+    const f = $('#sf').files[0];
+    const soporte = f ? await comprimirImagen(f) : null;
+    const r = await api('cobradorPago', T, { creditoId: id, valor, medio: $('#m').value, obs: $('#o').value, soporte });
+    const recibo = r.mensaje || `Recibimos tu pago de ${money(valor)} ✅ Saldo: ${money(r.saldo)}. Gracias, ${MARCA}.`;
     modal(`<div style="text-align:center;padding:14px 0"><div class="big">✓</div><h2>Pago registrado</h2><p class="mut">${money(valor)} · saldo ${money(r.saldo)}${r.pagado ? '<br><b style="color:var(--gold2)">¡Crédito cancelado por completo!</b>' : ''}</p>
-      <a class="btn full mt" target="_blank" href="${wa(c.telefono, recibo)}">Enviar recibo por WhatsApp</a><button class="btn dark full mt" onclick="cerrarModal()">Cerrar</button></div>`);
+      <div class="card" style="text-align:left;padding:12px;margin-top:10px;white-space:pre-line;font-size:13.5px">${esc(recibo)}</div>
+      <a class="btn full mt" target="_blank" href="${wa(c.telefono, recibo)}">💬 Enviar mensaje por WhatsApp</a><button class="btn dark full mt" onclick="cerrarModal()">Cerrar</button></div>`);
     cargar(true);
   });
 }

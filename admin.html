@@ -283,12 +283,13 @@ function calc(capital, meses, frec, tasa) {
 
 function pintar() {
   const k = D.kpi;
-  const tabs = [['tablero', 'Tablero'], ['solicitudes', 'Solicitudes', k.solicitudes], ['clientes', 'Clientes'], ['creditos', 'Créditos'], ['pagos', 'Pagos', k.porVerificar], ['cobradores', 'Cobradores'], ['caja', 'Caja']];
+  const ag = agendaCobranza();
+  const tabs = [['tablero', 'Tablero'], ['cobranza', 'Cobranza', ag.promesas.length + ag.mora.length + ag.hoyL.length], ['solicitudes', 'Solicitudes', k.solicitudes], ['clientes', 'Clientes'], ['creditos', 'Créditos'], ['pagos', 'Pagos', k.porVerificar], ['cobradores', 'Cobradores'], ['caja', 'Caja']];
   $('#app').innerHTML = `<header class="top">${brandHTML(D.config.nombre, 'Panel de crédito')}
     <div class="row"><button class="btn sm" onclick="nuevoCredito()">+ Nuevo crédito</button><button class="btn dark sm" onclick="cargar()" title="Actualizar">↻</button><button class="btn dark sm" onclick="salir()">Salir</button></div></header>
     <div class="tabs">${tabs.map(t => `<button class="${TAB === t[0] ? 'on' : ''}" onclick="irTab('${t[0]}')">${t[1]}${t[2] ? `<span class="cnt">${t[2]}</span>` : ''}</button>`).join('')}</div>
     <div id="body"></div>`;
-  ({ tablero, solicitudes, clientes, creditos, pagos, cobradores, caja })[TAB]();
+  ({ tablero, cobranza, solicitudes, clientes, creditos, pagos, cobradores, caja })[TAB]();
 }
 function irTab(t) { TAB = t; store('onix_tab', t); pintar(); }
 async function salir() { try { await api('logout', T); } catch (e) {} store('onix_admin', null); T = null; pintarLogin(); }
@@ -453,6 +454,62 @@ function nuevoCredito() {
   });
 }
 
+/* ---------------- AGENDA DE COBRANZA ---------------- */
+function sumarDias(f, n) { const d = new Date(f + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
+function agendaCobranza() {
+  const hoy = D.hoy, man = sumarDias(hoy, 1), en3 = sumarDias(hoy, 3);
+  const act = D.creditos.filter(c => c.estado === 'Activo');
+  const promesa = c => c.ultGestion && c.ultGestion.compromiso && c.ultGestion.compromiso <= hoy && c.exigible > 0 && c.ultGestion.fecha.slice(0, 10) <= c.ultGestion.compromiso ? c.ultGestion : null;
+  const promesas = act.filter(promesa).sort((a, b) => a.ultGestion.compromiso < b.ultGestion.compromiso ? -1 : 1);
+  const ids = new Set(promesas.map(c => c.id));
+  const mora = act.filter(c => c.diasAtraso > 0 && !ids.has(c.id)).sort((a, b) => b.diasAtraso - a.diasAtraso);
+  const hoyL = act.filter(c => c.diasAtraso === 0 && c.exigible > 0 && !ids.has(c.id));
+  const prox = act.filter(c => c.exigible <= 0 && c.proxima && c.proxima.fecha > hoy && c.proxima.fecha <= en3).sort((a, b) => a.proxima.fecha < b.proxima.fecha ? -1 : 1);
+  return { promesas, mora, hoyL, prox, man };
+}
+function cobranza() {
+  const A = agendaCobranza();
+  const tot = [...A.promesas, ...A.mora, ...A.hoyL].reduce((s, c) => s + c.exigible, 0);
+  const sec = (tit, L, tipo) => L.length ? `<h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">${tit} · ${L.length}</h3><div class="list">${L.map(c => filaCobro(c, tipo, A.man)).join('')}</div>` : '';
+  $('#body').innerHTML = `<div class="grid g4">${kpi('Por cobrar hoy', money(tot), (A.promesas.length + A.mora.length + A.hoyL.length) + ' clientes', 'gold')}${kpi('En mora', A.mora.length + A.promesas.filter(c => c.diasAtraso > 0).length, money([...A.mora, ...A.promesas].filter(c => c.diasAtraso > 0).reduce((s, c) => s + c.exigible, 0)))}${kpi('Promesas de pago', A.promesas.length, 'para hoy o vencidas')}${kpi('Próximos 3 días', A.prox.length, 'recordatorio preventivo')}</div>
+    ${sec('🤝 PROMESAS DE PAGO', A.promesas, 'promesa')}${sec('🔴 EN MORA', A.mora, 'mora')}${sec('🟡 PAGAN HOY', A.hoyL, 'hoy')}${sec('📅 PRÓXIMOS 3 DÍAS', A.prox, 'prox')}
+    ${!A.promesas.length && !A.mora.length && !A.hoyL.length && !A.prox.length ? '<div class="card empty mt">No hay cobros pendientes 👌</div>' : ''}`;
+}
+function msjCobro(c, tipo, man) {
+  const n = String(c.cliente).split(' ')[0], m = D.config.mediosPago ? '\nMedios de pago: ' + D.config.mediosPago : '';
+  if (tipo === 'prox') return `Hola ${n}, te recordamos que ${c.proxima.fecha === man ? 'mañana' : 'el ' + fechaBonita(c.proxima.fecha)} vence tu cuota de ${money(c.proxima.valor)}.${m}\n¡Gracias! ${D.config.nombre}`;
+  if (tipo === 'hoy') return `Hola ${n}, hoy vence tu cuota de ${money(c.exigible)}.${m}\n¡Gracias! ${D.config.nombre}`;
+  if (tipo === 'promesa') return `Hola ${n}, quedamos en que ${c.ultGestion.compromiso === D.hoy ? 'hoy' : 'el ' + fechaBonita(c.ultGestion.compromiso)} pagabas ${money(c.exigible)} de tu crédito. ¿Nos confirmas el pago?${m}\n${D.config.nombre}`;
+  return `Hola ${n}, tienes ${money(c.exigible)} pendientes en tu crédito (${c.cuotasVencidas} cuota${c.cuotasVencidas === 1 ? '' : 's'} vencida${c.cuotasVencidas === 1 ? '' : 's'}, ${c.diasAtraso} día${c.diasAtraso === 1 ? '' : 's'} de atraso). Por favor ponte al día hoy para evitar recargos en tu historial.${m}\n${D.config.nombre}`;
+}
+function filaCobro(c, tipo, man) {
+  const g = c.ultGestion;
+  const monto = tipo === 'prox' ? c.proxima.valor : c.exigible;
+  const det = tipo === 'prox' ? 'Vence ' + (c.proxima.fecha === man ? 'mañana' : fechaBonita(c.proxima.fecha)) : tipo === 'mora' ? c.diasAtraso + ' día(s) de atraso · ' + c.cuotasVencidas + ' cuota(s)' : tipo === 'promesa' ? 'Prometió pagar ' + (g.compromiso === D.hoy ? 'hoy' : fechaBonita(g.compromiso)) : 'Cuota de hoy';
+  return `<div class="item ${tipo === 'mora' ? 'alert' : tipo === 'prox' ? '' : 'due'}">
+    <div class="row between" style="gap:10px;flex-wrap:wrap"><div style="flex:1;min-width:190px;cursor:pointer" onclick="detalle('${c.id}')"><b>${esc(c.cliente)}</b> <span class="small mut">${c.id}</span>
+      <div class="small mut">📞 ${esc(c.telefono || '')}${c.barrio ? ' · ' + esc(c.barrio) : ''}${c.cobrador ? ' · 🛵 ' + esc(c.cobrador) : ''}</div>
+      <div class="small" style="margin-top:4px">${det}</div>
+      ${g ? `<div class="small mut" style="margin-top:2px">Última gestión: ${esc(g.resultado)} · ${g.fecha.slice(0, 10)}${g.nota ? ' · ' + esc(g.nota) : ''}</div>` : ''}</div>
+      <div class="right"><b style="font-size:18px">${money(monto)}</b><div class="row" style="margin-top:6px;justify-content:flex-end">
+        <a class="btn sm" target="_blank" href="${wa(c.telefono, msjCobro(c, tipo, man))}">💬 Recordar</a><button class="btn dark sm" onclick="gestionAdmin('${c.id}')">📝 Gestión</button></div></div></div></div>`;
+}
+function gestionAdmin(id) {
+  const c = D.creditos.find(x => x.id === id);
+  const ops = ['Recordatorio enviado', 'Promesa de pago', 'No contesta', 'Sin dinero', 'Se negó a pagar', 'Otro'];
+  modal(`<h2>Gestión de cobro</h2><p class="small mut">${esc(c.cliente)} · ${c.id} · debe hoy ${money(c.exigible)}</p>
+    <label>Resultado</label><select id="ga_r">${ops.map(o => `<option>${o}</option>`).join('')}</select>
+    <div id="ga_cw" style="display:none"><label>Fecha en que promete pagar</label><input id="ga_c" type="date" value="${sumarDias(D.hoy, 1)}"></div>
+    <label>Nota</label><input id="ga_n" placeholder="Opcional">
+    <button class="btn full mt" id="ga_b">Guardar gestión</button>`);
+  $('#ga_r').onchange = e => { $('#ga_cw').style.display = e.target.value === 'Promesa de pago' ? 'block' : 'none'; };
+  $('#ga_b').onclick = e => conBoton(e.currentTarget, async () => {
+    const r = $('#ga_r').value;
+    await api('adminGestion', T, { creditoId: id, resultado: r, compromiso: r === 'Promesa de pago' ? $('#ga_c').value : '', nota: $('#ga_n').value });
+    cerrarModal(); toast('Gestión guardada'); await cargar(true);
+  });
+}
+
 /* ---------------- CLIENTES ---------------- */
 let BUSCA_CLI = '';
 function clientes() {
@@ -603,19 +660,22 @@ async function detalle(id) {
     <p class="small mut" style="margin-top:8px">Sube primero la captura: el mensaje de WhatsApp incluye el enlace para que el cliente la vea.</p></div>` : ''}
   ${c.estado === 'Activo' ? `<div class="card mt" style="padding:14px"><h3>Registrar pago</h3><div class="grid g3 st">
     <div><label>Valor</label><input id="pg_v" inputmode="numeric" value="${Number(Math.min(sug, c.saldo)).toLocaleString('es-CO')}"></div>
-    <div><label>Medio</label><select id="pg_m"><option>Efectivo</option><option>Nequi</option><option>Daviplata</option><option>Transferencia</option></select></div>
+    <div><label>Medio</label><select id="pg_m"><option>Efectivo</option><option>Llave</option><option>Nequi</option><option>Daviplata</option><option>Transferencia</option></select></div>
     <div><label>Observación</label><input id="pg_o"></div></div>
+    <label class="small mut" style="display:block;margin-top:8px">📎 Soporte del pago (opcional) <input type="file" accept="image/*" id="pg_f" style="margin-top:4px"></label>
     <div class="row mt"><button class="btn" id="pg_b">Registrar pago</button><button class="btn dark sm" onclick="$('#pg_v').value='${Number(c.saldo).toLocaleString('es-CO')}'">Saldo total</button>
     <a class="btn dark sm" target="_blank" href="${wa(c.contacto.telefono, msj)}">Recordatorio WhatsApp</a><button class="btn ghost sm" onclick="refinanciar('${c.id}')">Refinanciar</button></div></div>` : ''}
   <div class="row mt"><label style="margin:0">Cobrador</label><select id="cb_s" style="max-width:240px">${cobs}</select>${c.estado === 'Activo' ? `<button class="btn sm" onclick="renovar('${c.id}')">🔄 Renovar</button>` : ''}${c.estado === 'Activo' && !c.pagado ? `<button class="btn dark sm" onclick="ajustarCredito('${c.id}')">Ajustar condiciones</button>` : ''}${c.estado === 'Activo' && !c.pagado ? `<button class="btn bad sm" id="an_b">${c.creditoOrigen ? 'Anular refinanciación' : 'Anular crédito'}</button>` : ''}</div>
   <h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">PLAN DE CUOTAS</h3>${tablaCuotas(c.cuotas, D.hoy)}
-  ${c.pagos.length ? `<h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">PAGOS</h3>` + c.pagos.map(p => `<div class="row between small" style="padding:7px 0;border-bottom:1px solid var(--line)"><span>${p.fecha} · ${esc(p.medio)} · ${esc(p.registro)}</span><span>${money(p.valor)} <span class="chip ${p.estado === 'Aplicado' ? 'c-ok' : p.estado === 'Rechazado' ? 'c-bad' : 'c-warn'}">${p.estado}</span></span></div>`).join('') : ''}
+  ${c.pagos.length ? `<h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">PAGOS</h3>` + c.pagos.map(p => `<div class="row between small" style="padding:7px 0;border-bottom:1px solid var(--line)"><span>${p.fecha} · ${esc(p.medio)} · ${esc(p.registro)}${p.comprobante ? ` · <a href="${p.comprobante}" target="_blank">🧾 soporte</a>` : ''}</span><span>${money(p.valor)} <span class="chip ${p.estado === 'Aplicado' ? 'c-ok' : p.estado === 'Rechazado' ? 'c-bad' : 'c-warn'}">${p.estado}</span></span></div>`).join('') : ''}
   ${c.gestiones.length ? `<h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">GESTIONES DE COBRO</h3>` + c.gestiones.map(g => `<div class="small" style="padding:7px 0;border-bottom:1px solid var(--line)"><b>${esc(g.resultado)}</b> · ${g.fecha}${g.compromiso ? ' · compromiso ' + g.compromiso : ''}<div class="mut">${esc(g.nota)}</div></div>`).join('') : ''}`);
   if ($('#pg_b')) {
     $('#pg_v').oninput = e => { const n = e.target.value.replace(/\D/g, ''); e.target.value = n ? Number(n).toLocaleString('es-CO') : ''; };
     $('#pg_b').onclick = e => conBoton(e.currentTarget, async () => {
-      const r = await api('adminPago', T, { creditoId: c.id, valor: $('#pg_v').value.replace(/\D/g, ''), medio: $('#pg_m').value, obs: $('#pg_o').value });
-      toast(r.pagado ? '¡Crédito pagado por completo!' : 'Pago registrado. Saldo ' + money(r.saldo)); await cargar(true); detalle(c.id);
+      const f = $('#pg_f') && $('#pg_f').files[0];
+      const soporte = f ? await comprimirImagen(f) : null;
+      const r = await api('adminPago', T, { creditoId: c.id, valor: $('#pg_v').value.replace(/\D/g, ''), medio: $('#pg_m').value, obs: $('#pg_o').value, soporte });
+      await cargar(true); mensajePago(r, c.id);
     });
   }
   if ($('#cd_f')) $('#cd_f').onchange = async e => {
@@ -683,7 +743,19 @@ function pagos() {
 }
 function verificar(id, ok, btn) {
   if (!ok && !confirm('¿Rechazar este pago reportado?')) return;
-  conBoton(btn, async () => { await api('adminVerificarPago', T, id, ok); toast(ok ? 'Pago aplicado' : 'Pago rechazado'); cargar(true); });
+  conBoton(btn, async () => {
+    const r = await api('adminVerificarPago', T, id, ok);
+    await cargar(true);
+    if (ok && r && r.mensaje) mensajePago(r); else toast(ok ? 'Pago aplicado' : 'Pago rechazado');
+  });
+}
+/** Resultado de un pago: mensaje corto listo para enviar al cliente. */
+function mensajePago(r, creditoId) {
+  modal(`<div style="text-align:center"><div class="big">✓</div><h2>Pago registrado</h2>${r.saldo !== undefined ? `<p class="mut">Saldo ${money(r.saldo)}${r.pagado ? ' · <b style="color:var(--gold2)">crédito cancelado</b>' : ''}</p>` : ''}</div>
+    <label>Mensaje para el cliente</label><textarea id="mp_t" rows="8" style="width:100%">${esc(r.mensaje || '')}</textarea>
+    <button class="btn full mt" id="mp_w">💬 Enviar por WhatsApp</button>
+    <div class="row mt">${creditoId ? `<button class="btn dark" onclick="detalle('${creditoId}')">Ver crédito</button>` : ''}<button class="btn dark" onclick="cerrarModal()">Cerrar</button></div>`);
+  $('#mp_w').onclick = () => window.open(wa(r.telefono, $('#mp_t').value), '_blank');
 }
 
 /* ---------------- COBRADORES ---------------- */
