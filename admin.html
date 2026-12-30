@@ -186,7 +186,7 @@ function store(k, v) { try { if (v === undefined) return sessionStorage.getItem(
 async function enviarEstado(id, btn) {
   await conBoton(btn, async () => {
     const r = await api('adminEstadoCuenta', T, id);
-    if (r.enviado) return toast('Estado de cuenta enviado por WhatsApp a ' + r.cliente + ' ✅');
+    if (r.enviado) return toast('Enviado a ' + r.cliente + '. Te aviso en Telegram cuando le llegue y cuando lo lea.');
     toast('No se pudo enviar automático (' + r.motivo + '). Usa el botón verde para enviarlo tú.', true);
     btn.insertAdjacentHTML('afterend', `<a class="btn sm" target="_blank" href="${wa(r.tel, r.texto)}">💬 Enviar estado por WhatsApp</a>`);
   });
