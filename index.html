@@ -321,33 +321,82 @@ function actualizar() {
 }
 
 function formSolicitud() {
-  const c = calc(S.monto, S.meses, S.frec);
+  const c = calc(S.monto, S.meses, S.frec), cuotaMes = Math.round(c.total / S.meses);
+  const sec = t => `<h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">${t}</h3>`;
+  const sel = (id, ops) => `<select id="${id}"><option value="">Selecciona…</option>${ops.map(o => `<option>${o}</option>`).join('')}</select>`;
   modal(`<h2>Solicitud de crédito</h2><p class="mut small">${money(S.monto)} · ${S.meses} ${S.meses == 1 ? 'mes' : 'meses'} · cuota ${etiqueta[S.frec]} de ${money(c.cuota)}</p>
+  ${sec('1 · TUS DATOS')}
   <div class="grid g2 st">
     <div><label>Cédula *</label><input id="f_doc" inputmode="numeric"></div>
     <div><label>Nombre completo *</label><input id="f_nom"></div>
     <div><label>Celular / WhatsApp *</label><input id="f_tel" inputmode="tel"></div>
     <div><label>Correo electrónico *</label><input id="f_mail" type="email" inputmode="email" placeholder="tucorreo@ejemplo.com"></div>
-    <div><label>Ocupación</label><input id="f_ocu" placeholder="Comerciante, empleado…"></div>
-    <div><label>Dirección</label><input id="f_dir"></div>
-    <div><label>Barrio</label><input id="f_bar"></div>
-    <div><label>Referencia personal</label><input id="f_ref"></div>
-    <div><label>Celular de la referencia</label><input id="f_tre" inputmode="tel"></div>
+    <div><label>Dirección *</label><input id="f_dir"></div>
+    <div><label>Barrio *</label><input id="f_bar"></div>
   </div>
-  <p class="small mut mt">Si tu solicitud es preaprobada, te pediremos las fotos de tu cédula y la cuenta donde recibirás el dinero.</p>
-  <label class="row" style="gap:8px;margin-top:14px"><input type="checkbox" id="f_ok" style="width:auto"> Autorizo el tratamiento de mis datos y la consulta de mi información para el estudio del crédito.</label>
+  ${sec('2 · TU CAPACIDAD DE PAGO')}
+  <div class="grid g2 st">
+    <div><label>¿A qué te dedicas? *</label>${sel('f_tin', ['Empleado', 'Independiente', 'Comerciante', 'Pensionado', 'Otro'])}</div>
+    <div><label>Empresa o negocio *</label><input id="f_emp" placeholder="Dónde trabajas o qué vendes"></div>
+    <div><label>¿Hace cuánto? *</label>${sel('f_ant', ['Menos de 6 meses', '6 a 12 meses', '1 a 3 años', 'Más de 3 años'])}</div>
+    <div><label>Personas a cargo</label><input id="f_pac" inputmode="numeric" placeholder="0"></div>
+    <div><label>Ingresos mensuales *</label><input id="f_ing" class="din" inputmode="numeric" placeholder="$"></div>
+    <div><label>Gastos mensuales * <span class="mut small">(arriendo, servicios, comida)</span></label><input id="f_gas" class="din" inputmode="numeric" placeholder="$"></div>
+    <div><label>Cuotas de otras deudas al mes</label><input id="f_deu" class="din" inputmode="numeric" placeholder="$0"></div>
+  </div>
+  <div id="f_cap" class="small mt" style="padding:10px 12px;border-radius:12px;background:var(--bg);display:none"></div>
+  ${sec('3 · CODEUDOR (OBLIGATORIO)')}
+  <p class="small mut" style="margin-top:-2px">Una persona que responde por el pago si tú no puedes. Le llegará un WhatsApp para que confirme.</p>
+  <div class="grid g2 st">
+    <div><label>Nombre completo *</label><input id="cd_nom"></div>
+    <div><label>Cédula *</label><input id="cd_doc" inputmode="numeric"></div>
+    <div><label>Celular / WhatsApp *</label><input id="cd_tel" inputmode="tel"></div>
+    <div><label>Parentesco *</label>${sel('c_par', ['Familiar', 'Pareja', 'Amigo(a)', 'Compañero(a) de trabajo', 'Vecino(a)', 'Otro'])}</div>
+    <div><label>Dirección</label><input id="cd_dir"></div>
+    <div><label>Ocupación</label><input id="cd_ocu" placeholder="Empleado, comerciante…"></div>
+    <div><label>Ingresos mensuales</label><input id="cd_ing" class="din" inputmode="numeric" placeholder="$"></div>
+  </div>
+  ${sec('4 · REFERENCIA PERSONAL')}
+  <div class="grid g2 st">
+    <div><label>Nombre</label><input id="f_ref"></div>
+    <div><label>Celular</label><input id="f_tre" inputmode="tel"></div>
+  </div>
+  <p class="small mut mt">Si tu solicitud es preaprobada te pediremos: fotos de tu cédula, un soporte de tus ingresos, la cédula de tu codeudor y la cuenta donde recibirás el dinero.</p>
+  <label class="row" style="gap:8px;margin-top:14px"><input type="checkbox" id="f_ok" style="width:auto"> Declaro que la información es verdadera y autorizo el tratamiento de mis datos y los de mi codeudor para el estudio del crédito.</label>
   <button class="btn full mt" id="f_btn">Enviar solicitud</button>`);
+  const n = id => Number(($(id).value || '').replace(/\D/g, '')) || 0;
+  document.querySelectorAll('.din').forEach(i => i.oninput = () => {
+    const v = i.value.replace(/\D/g, ''); i.value = v ? money(v) : '';
+    const ing = n('#f_ing'), gas = n('#f_gas'), deu = n('#f_deu'), box = $('#f_cap');
+    if (i.id.indexOf('f_') !== 0) return;
+    if (!ing || !$('#f_gas').value) { box.style.display = 'none'; return; }
+    const libre = ing - gas - deu, pct = libre > 0 ? Math.round(cuotaMes / libre * 100) : null;
+    box.style.display = 'block';
+    box.style.border = '1px solid ' + (pct !== null && pct <= 50 ? 'var(--ok)' : 'var(--bad)');
+    box.innerHTML = libre > 0
+      ? `Te quedan libres <b>${money(libre)}</b> al mes. La cuota equivale a <b>${money(cuotaMes)}</b> al mes (<b>${pct}%</b> de lo libre).` + (pct > 50 ? '<br>Es una cuota alta para tus ingresos; considera un monto menor o más plazo.' : '')
+      : 'Con estos datos no te queda dinero libre al mes. Revisa tus gastos o pide un monto menor.';
+  });
   $('#f_btn').onclick = e => {
-    if (!$('#f_ok').checked) return toast('Debes aceptar la autorización de datos', true);
+    const req = [['#f_doc', 'tu cédula'], ['#f_nom', 'tu nombre'], ['#f_tel', 'tu celular'], ['#f_mail', 'tu correo'], ['#f_dir', 'tu dirección'], ['#f_bar', 'tu barrio'], ['#f_tin', 'a qué te dedicas'],
+      ['#f_emp', 'la empresa o negocio'], ['#f_ant', 'hace cuánto trabajas'], ['#f_ing', 'tus ingresos'], ['#f_gas', 'tus gastos'],
+      ['#cd_nom', 'el nombre del codeudor'], ['#cd_doc', 'la cédula del codeudor'], ['#cd_tel', 'el celular del codeudor'], ['#cd_par', 'el parentesco del codeudor']];
+    const falta = req.find(r => !String($(r[0]).value).trim());
+    if (falta) { $(falta[0]).focus(); return toast('Falta ' + falta[1], true); }
+    if (!$('#f_ok').checked) return toast('Debes aceptar la declaración y autorización de datos', true);
     conBoton(e.currentTarget, async () => {
       const r = await api('enviarSolicitud', {
         documento: $('#f_doc').value, nombre: $('#f_nom').value.trim(), telefono: $('#f_tel').value, email: $('#f_mail').value.trim(),
-        ocupacion: $('#f_ocu').value, direccion: $('#f_dir').value, barrio: $('#f_bar').value,
+        direccion: $('#f_dir').value, barrio: $('#f_bar').value,
+        tipoIngreso: $('#f_tin').value, ocupacion: $('#f_tin').value + ' · ' + $('#f_emp').value.trim(), empresa: $('#f_emp').value.trim(), antiguedad: $('#f_ant').value,
+        ingresos: n('#f_ing'), gastos: n('#f_gas'), otrasDeudas: n('#f_deu'), personasCargo: n('#f_pac'),
+        codNombre: $('#cd_nom').value.trim(), codDocumento: $('#cd_doc').value, codTelefono: $('#cd_tel').value, codParentesco: $('#cd_par').value,
+        codDireccion: $('#cd_dir').value.trim(), codOcupacion: $('#cd_ocu').value.trim(), codIngresos: n('#cd_ing'),
         referencia: $('#f_ref').value, telReferencia: $('#f_tre').value, monto: S.monto, meses: S.meses, frecuencia: S.frec
       });
       modal(`<div style="text-align:center;padding:20px 0">${GEM.replace('class="gem"', 'class="gem" style="width:64px;height:64px"')}
         <h2 class="mt">¡Solicitud recibida!</h2><p class="mut">Radicado <b style="color:var(--gold2)">${r.id}</b>. Nuestro analista revisará tu solicitud y te avisará por WhatsApp.</p>
-        <p class="small mut mt">Si es <b>preaprobada</b>, entra a <b>Mi crédito</b> con tu cédula y los últimos 4 dígitos de tu celular para subir las fotos de tu cédula y la cuenta donde te consignamos.</p>
+        <p class="small mut mt">Si es <b>preaprobada</b>, entra a <b>Mi crédito</b> con tu cédula y los últimos 4 dígitos de tu celular para subir tu cédula, el soporte de tus ingresos, la cédula de tu codeudor y la cuenta donde te consignamos.</p>
         <button class="btn mt" onclick="cerrarModal()">Entendido</button></div>`);
     });
   };
@@ -439,6 +488,23 @@ function refinanciar(id) {
 }
 
 function completarDocs(solId) {
+  const sol = ((consulta && consulta.data.solicitudes) || []).find(x => x.id === solId) || {};
+  const pideCod = !!sol.codNombre && sol.tipo !== 'Refinanciación';
+  const sop = { Empleado: ['📄', 'Desprendible de pago', 'o carta laboral reciente', '🏢', 'Otro soporte (opcional)', 'Carta laboral o extracto'],
+    Pensionado: ['📄', 'Desprendible de pensión', 'El más reciente', '🏦', 'Otro soporte (opcional)', 'Extracto bancario'],
+    Comerciante: ['🏪', 'Foto de tu negocio', 'Que se vea el local o la mercancía', '🏦', 'Extracto Nequi o banco (opcional)', 'Último mes'] }[sol.tipoIngreso] ||
+    ['🏪', 'Soporte de ingresos', 'Foto del negocio, extracto o certificado', '🏦', 'Extracto Nequi o banco (opcional)', 'Último mes'];
+  const extraDocs = pideCod ? `<h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">SOPORTE DE TUS INGRESOS</h3>
+  <div class="docs">
+    <label class="doc" id="d_sop1"><input type="file" accept="image/*" data-k="sop1"><span class="ph">${sop[0]}</span><b>${sop[1]} *</b><small>${sop[2]}</small></label>
+    <label class="doc" id="d_sop2"><input type="file" accept="image/*" data-k="sop2"><span class="ph">${sop[3]}</span><b>${sop[4]}</b><small>${sop[5]}</small></label>
+  </div>
+  <h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">CÉDULA DEL CODEUDOR · ${esc(sol.codNombre)}</h3>
+  <div class="docs">
+    <label class="doc" id="d_codFrente"><input type="file" accept="image/*" data-k="codFrente"><span class="ph">🪪</span><b>Frente *</b><small>Toca para subir foto</small></label>
+    <label class="doc" id="d_codReverso"><input type="file" accept="image/*" data-k="codReverso"><span class="ph">🔄</span><b>Reverso *</b><small>Toca para subir foto</small></label>
+  </div>
+  <p class="small mut" style="margin-top:6px">A tu codeudor le llegará un WhatsApp para que confirme.</p>` : '';
   modal(`<h2>Completa tu solicitud</h2><p class="mut small">Solicitud ${solId} · solo falta este paso para el desembolso.</p>
   <h3 class="mt" style="font-size:13px;color:var(--gold);letter-spacing:.12em">¿DÓNDE TE CONSIGNAMOS?</h3>
   <div class="grid g3 st">
@@ -453,6 +519,7 @@ function completarDocs(solId) {
     <label class="doc" id="d_reverso"><input type="file" accept="image/*" data-k="reverso"><span class="ph">🔄</span><b>Cédula · reverso</b><small>Toca para subir foto</small></label>
     <label class="doc" id="d_selfie"><input type="file" accept="image/*" data-k="selfie"><span class="ph">🤳</span><b>Selfie con tu cédula</b><small>Tu cara y la cédula visibles</small></label>
   </div>
+  ${extraDocs}
   <label class="row" style="gap:8px;margin-top:14px"><input type="checkbox" id="k_ok" style="width:auto"> Confirmo que la cuenta está a mi nombre y que las fotos son auténticas.</label>
   <button class="btn full mt" id="k_btn">Enviar documentos</button>`);
   const DOCS = {};
@@ -469,6 +536,8 @@ function completarDocs(solId) {
   $('#k_btn').onclick = e => {
     if (!$('#f_ban').value || !$('#f_cta').value.trim()) return toast('Indica la cuenta donde recibirás el dinero', true);
     if (!DOCS.frente || !DOCS.reverso || !DOCS.selfie) return toast('Sube las fotos de tu cédula (frente y reverso) y la selfie', true);
+    if (pideCod && !DOCS.sop1) return toast('Sube el soporte de tus ingresos', true);
+    if (pideCod && (!DOCS.codFrente || !DOCS.codReverso)) return toast('Sube la cédula de tu codeudor (frente y reverso)', true);
     if (!$('#k_ok').checked) return toast('Confirma que la cuenta está a tu nombre', true);
     conBoton(e.currentTarget, async () => {
       await api('clienteEnviarDocumentos', consulta.doc, consulta.ult4, solId, { banco: $('#f_ban').value, tipoCuenta: $('#f_tip').value, numeroCuenta: $('#f_cta').value, docs: DOCS });
