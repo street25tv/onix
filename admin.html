@@ -183,6 +183,14 @@ function modal(html) {
 function cerrarModal() { const o = $('#ov'); if (o) o.remove(); }
 const LOADING = '<div class="load"><div class="spin"></div></div>';
 function store(k, v) { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) { return null; } }
+async function enviarEstado(id, btn) {
+  await conBoton(btn, async () => {
+    const r = await api('adminEstadoCuenta', T, id);
+    if (r.enviado) return toast('Estado de cuenta enviado por WhatsApp a ' + r.cliente + ' ✅');
+    toast('No se pudo enviar automático (' + r.motivo + '). Usa el botón verde para enviarlo tú.', true);
+    btn.insertAdjacentHTML('afterend', `<a class="btn sm" target="_blank" href="${wa(r.tel, r.texto)}">💬 Enviar estado por WhatsApp</a>`);
+  });
+}
 async function conBoton(btn, fn) {
   const t = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin" style="width:16px;height:16px;border-width:2px"></span>';
   try { return await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; btn.innerHTML = t; }
@@ -662,7 +670,8 @@ async function detalle(id) {
   ${c.estado !== 'Anulado' ? `<div class="card mt" style="padding:14px"><h3>Desembolso y condiciones</h3>
     <div class="small">${c.comprobante ? `🧾 <a href="${c.comprobante}" target="_blank">Ver captura de la transferencia</a>` : '<span class="mut">Aún no has subido la captura de la transferencia.</span>'}</div>
     <div class="row mt"><label class="btn dark sm" style="margin:0;cursor:pointer">📎 ${c.comprobante ? 'Cambiar captura' : 'Subir captura de la transferencia'}<input type="file" accept="image/*" id="cd_f" hidden></label>
-    <a class="btn sm" target="_blank" href="${wa(c.contacto.telefono, c.mensajeCondiciones)}">💬 Enviar condiciones por WhatsApp</a></div>
+    <a class="btn sm" target="_blank" href="${wa(c.contacto.telefono, c.mensajeCondiciones)}">💬 Enviar condiciones por WhatsApp</a>
+    <button class="btn dark sm" onclick="enviarEstado('${c.id}', this)">📄 Enviar estado de cuenta</button></div>
     <p class="small mut" style="margin-top:8px">Sube primero la captura: el mensaje de WhatsApp incluye el enlace para que el cliente la vea.</p></div>` : ''}
   ${c.estado === 'Activo' ? `<div class="card mt" style="padding:14px"><h3>Registrar pago</h3><div class="grid g3 st">
     <div><label>Valor</label><input id="pg_v" inputmode="numeric" value="${Number(Math.min(sug, c.saldo)).toLocaleString('es-CO')}"></div>
